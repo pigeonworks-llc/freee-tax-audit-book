@@ -1,6 +1,15 @@
 import type { Deal } from "../lib/freee/types.js";
 import { describe, expect, it } from "vitest";
-import { checkReceiptConsistency, parseVisionResponse, type ReceiptOCR } from "./vision.js";
+import {
+  type AnthropicLike,
+  CLAUDE_MAX_TOKENS,
+  CLAUDE_MODEL,
+  checkReceiptConsistency,
+  firstText,
+  ocrReceipt,
+  parseVisionResponse,
+  type ReceiptOCR,
+} from "./vision.js";
 
 describe("parseVisionResponse", () => {
   it("parses valid JSON from Vision response", () => {
@@ -31,6 +40,54 @@ describe("parseVisionResponse", () => {
       vendor: null,
       registration_number: null,
     });
+  });
+});
+
+// claude-sonnet-5-5 は既定で thinking が入り、thinking ブロックが content の先頭に来る。
+// 先頭だけを本文として読むと空になる (照合では「別の取引」と誤判定する)。
+describe("firstText", () => {
+  it("skips a leading thinking block and returns the first text block", () => {
+    const content = [
+      { type: "thinking", thinking: "" },
+      { type: "text", text: '{"amount": 1200}' },
+    ];
+    expect(firstText(content)).toBe('{"amount": 1200}');
+  });
+
+  it("returns an empty string when there is no text block", () => {
+    expect(firstText([{ type: "thinking", thinking: "" }])).toBe("");
+  });
+});
+
+describe("ocrReceipt", () => {
+  it("reads the receipt from a response whose first block is thinking", async () => {
+    const calls: Record<string, unknown>[] = [];
+    const client: AnthropicLike = {
+      messages: {
+        async create(params) {
+          calls.push(params);
+          return {
+            content: [
+              { type: "thinking", thinking: "" },
+              {
+                type: "text",
+                text: '{"amount": 1200, "date": "2026-12-01", "vendor": "店", "registration_number": null}',
+              },
+            ],
+          };
+        },
+      },
+    };
+    const ocr = await ocrReceipt(client, Buffer.from("pdf"));
+    expect(ocr?.amount).toBe(1200);
+    expect(calls[0]?.model).toBe("claude-sonnet-5-5");
+    // thinking の token も max_tokens に数える。256 では本文の前で切れうる
+    expect(calls[0]?.max_tokens).toBeGreaterThanOrEqual(4096);
+  });
+
+  it("pins the current model id and a max_tokens with room for thinking", () => {
+    expect(CLAUDE_MODEL).toBe("claude-sonnet-5-5");
+    expect(CLAUDE_MAX_TOKENS).toBeGreaterThanOrEqual(4096);
   });
 });
 

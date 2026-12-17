@@ -20,7 +20,8 @@ export interface DealWithOCR {
 export interface AnthropicLike {
   messages: {
     create(params: Record<string, unknown>): Promise<{
-      content: Array<{ type: string; text?: string }>;
+      // thinking ブロック (claude-sonnet-5-5 では先頭に来る) も同じ配列に入る
+      content: Array<{ type: string; text?: string; thinking?: string }>;
     }>;
   };
 }
@@ -38,12 +39,27 @@ const VISION_PROMPT = `このレシート/領収書画像から以下の情報�
 JSONのみ返してください。説明は不要です。`;
 
 /** Extract amount/date/vendor from a receipt PDF using Claude Vision. */
+/**
+ * 呼ぶモデル。claude-sonnet-4-20250514 は 2026-06-15 に退役した。
+ * claude-sonnet-5-5 は既定で thinking が入り、その token も max_tokens に数える
+ * (256 では本文の前で切れうる)。thinking ブロックが content の先頭に来るので、
+ * 本文は firstText で最初の text ブロックを探して読む。
+ */
+export const CLAUDE_MODEL = "claude-sonnet-5-5";
+export const CLAUDE_MAX_TOKENS = 4096;
+
+/** content から最初の text ブロックの本文を返す。無ければ空文字。 */
+export function firstText(content: Array<{ type: string; text?: string; thinking?: string }>): string {
+  const block = content.find((b) => b.type === "text");
+  return block?.text ?? "";
+}
+
 export async function ocrReceipt(client: AnthropicLike, pdfContent: Buffer): Promise<ReceiptOCR | null> {
   const base64 = pdfContent.toString("base64");
 
   const response = await client.messages.create({
-    model: "claude-sonnet-4-20250514",
-    max_tokens: 256,
+    model: CLAUDE_MODEL,
+    max_tokens: CLAUDE_MAX_TOKENS,
     messages: [
       {
         role: "user",
@@ -58,8 +74,7 @@ export async function ocrReceipt(client: AnthropicLike, pdfContent: Buffer): Pro
     ],
   });
 
-  const text = response.content[0]?.type === "text" ? (response.content[0].text ?? "") : "";
-  return parseVisionResponse(text);
+  return parseVisionResponse(firstText(response.content));
 }
 
 /**
