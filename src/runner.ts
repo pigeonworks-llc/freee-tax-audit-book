@@ -21,7 +21,16 @@ import { InvoiceCache } from "./invoice-cache.js";
 import { type InvoiceEntry, checkInvoiceRegistration, extractRegistrationNumber } from "./invoice-check.js";
 import { OcrCache } from "./ocr-cache.js";
 import { type AuditReport, generateReport } from "./report.js";
-import { type AnthropicLike, checkReceiptConsistency, type DealWithOCR, ocrReceipt, type ReceiptOCR } from "./vision.js";
+import {
+  type AnthropicLike,
+  CLAUDE_MAX_TOKENS,
+  CLAUDE_MODEL,
+  checkReceiptConsistency,
+  type DealWithOCR,
+  firstText,
+  ocrReceipt,
+  type ReceiptOCR,
+} from "./vision.js";
 
 /** 1 回の実行で新規に OCR する証憑数の既定上限。読了分はキャッシュされ次回に持ち越す。 */
 export const DEFAULT_VISION_MAX_RECEIPTS = 20;
@@ -244,12 +253,12 @@ export async function runAudit(deps: AuditDeps): Promise<AuditOutput> {
           });
 
           const resp = await vision.messages.create({
-            model: "claude-sonnet-4-20250514",
-            max_tokens: 256,
+            model: CLAUDE_MODEL,
+            max_tokens: CLAUDE_MAX_TOKENS,
             messages: [{ role: "user", content }],
           });
 
-          const text = resp.content[0]?.type === "text" ? (resp.content[0].text ?? "") : "";
+          const text = firstText(resp.content);
           const verdict = parseSameTransaction(text);
 
           if (verdict === null) {
